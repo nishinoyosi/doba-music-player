@@ -950,6 +950,8 @@
   let currentIndex = -1;
   let isPlaying = false;
   let isShuffle = false;
+  let shuffleOrder = []; // シャッフル時の再生順(playlistのindex配列)。1周分を保持し、一周し終えたら作り直す
+  let shufflePos = -1;   // shuffleOrder内の現在位置
   let repeatMode = 0; // 0: OFF, 1: 1曲, 2: 全体
   let audioCtx = null;
   let sourceNode = null;
@@ -1698,11 +1700,38 @@
     }).catch(e => console.error(e));
   }
 
+  // Fisher-Yatesで全曲分のシャッフル順を1組作る（重複・偏りのない「トランプ配りきり」方式）
+  function generateShuffleOrder() {
+    const indices = playlist.map((_, i) => i);
+    for (let i = indices.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [indices[i], indices[j]] = [indices[j], indices[i]];
+    }
+    return indices;
+  }
+
   function playNext() {
     if (playlist.length === 0) return;
     let nextIndex;
     if (isShuffle) {
-      nextIndex = Math.floor(Math.random() * playlist.length);
+      // 曲の追加/削除でプレイリストが変わっていたら作り直す
+      if (shuffleOrder.length !== playlist.length) {
+        shuffleOrder = generateShuffleOrder();
+        shufflePos = shuffleOrder.indexOf(currentIndex);
+      }
+      shufflePos++;
+      if (shufflePos >= shuffleOrder.length) {
+        // 全曲流れ終わったので再シャッフルして次の周へ（無限ループ）
+        const lastPlayed = currentIndex;
+        shuffleOrder = generateShuffleOrder();
+        // 前の周の最後の曲が、次の周の最初に来て連続再生にならないようにする
+        if (shuffleOrder.length > 1 && shuffleOrder[0] === lastPlayed) {
+          const swapIdx = 1 + Math.floor(Math.random() * (shuffleOrder.length - 1));
+          [shuffleOrder[0], shuffleOrder[swapIdx]] = [shuffleOrder[swapIdx], shuffleOrder[0]];
+        }
+        shufflePos = 0;
+      }
+      nextIndex = shuffleOrder[shufflePos];
     } else {
       nextIndex = currentIndex + 1;
       if (nextIndex >= playlist.length) {
@@ -1729,8 +1758,19 @@
       else audioPlayer.currentTime = (isGapless && track.trimStart > 0) ? track.trimStart : 0;
       return;
     }
-    let prevIndex = currentIndex - 1;
-    if (prevIndex < 0) prevIndex = playlist.length - 1;
+    let prevIndex;
+    if (isShuffle) {
+      if (shuffleOrder.length !== playlist.length) {
+        shuffleOrder = generateShuffleOrder();
+        shufflePos = shuffleOrder.indexOf(currentIndex);
+      }
+      shufflePos--;
+      if (shufflePos < 0) shufflePos = shuffleOrder.length - 1;
+      prevIndex = shuffleOrder[shufflePos];
+    } else {
+      prevIndex = currentIndex - 1;
+      if (prevIndex < 0) prevIndex = playlist.length - 1;
+    }
     loadTrack(prevIndex);
     startPlayback();
   }
@@ -1741,6 +1781,18 @@
     if (isShuffle) {
       btn.textContent = '🔀 ON';
       btn.classList.add('btn-state-active');
+      // シャッフル列を新規作成。今再生中の曲をその列の「現在位置」として扱うことで、
+      // ONにした瞬間に曲が飛んだりせず、そこから先がランダム順になる。
+      shuffleOrder = generateShuffleOrder();
+      if (currentIndex !== -1) {
+        const pos = shuffleOrder.indexOf(currentIndex);
+        if (pos > 0) {
+          [shuffleOrder[0], shuffleOrder[pos]] = [shuffleOrder[pos], shuffleOrder[0]];
+        }
+        shufflePos = 0;
+      } else {
+        shufflePos = -1;
+      }
     } else {
       btn.textContent = '🔀 OFF';
       btn.classList.remove('btn-state-active');
