@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ドバ MUSIC プレイヤー</title>
+  <title>ドパガキ MUSIC プレイヤー</title>
   <meta name="theme-color" content="#0f172a">
   <!-- ベストエフォートのPWA対応。file://で開いている限りサービスワーカー登録はできないため、
        完全なインストール可能PWAにはならない可能性が高い（ホーム画面へのショートカット追加は可能）。 -->
@@ -744,8 +744,8 @@
 
 <div class="container">
   <div class="header">
-    <h1>ドバ MUSIC プレイヤー</h1>
-    <p>ドバ MUSIC プレイヤー</p>
+    <h1>ドパガキ MUSIC プレイヤー</h1>
+    <p>ドパガキ MUSIC プレイヤー</p>
   </div>
 
   <!-- 一括切り替え & 音響設定 -->
@@ -1314,7 +1314,7 @@
       }
 
       playlist.push(track);
-      analyzeAudioInBackground(track);
+      enqueueAnalysis(track);
     }
 
     updatePlaylistUI();
@@ -1324,6 +1324,29 @@
     }
 
     persistAutoSave();
+  }
+
+  // AI解析の同時実行数を制限するキュー
+  // 全曲を一気に解析すると重い処理(decodeAudioData等)が同時に走りすぎて
+  // ブラウザの処理が追いつかず、途中から解析が失敗する（サビ/1番が0:00のまま）ことがあるため導入
+  const MAX_CONCURRENT_ANALYSIS = 3;
+  let analysisQueue = [];
+  let activeAnalysisCount = 0;
+
+  function enqueueAnalysis(track) {
+    analysisQueue.push(track);
+    processAnalysisQueue();
+  }
+
+  function processAnalysisQueue() {
+    while (activeAnalysisCount < MAX_CONCURRENT_ANALYSIS && analysisQueue.length > 0) {
+      const track = analysisQueue.shift();
+      activeAnalysisCount++;
+      analyzeAudioInBackground(track).finally(() => {
+        activeAnalysisCount--;
+        processAnalysisQueue();
+      });
+    }
   }
 
   // AI波形解析 ＆ 曲全体の平均音量（RMS）計算
@@ -1638,7 +1661,7 @@
     const artwork = track.coverUrl ? [{ src: track.coverUrl, sizes: '512x512', type: 'image/png' }] : [];
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.name,
-      artist: 'ドバ MUSIC プレイヤー',
+      artist: 'ドパガキ MUSIC プレイヤー',
       artwork: artwork
     });
   }
@@ -1945,7 +1968,7 @@
           <span class="drag-handle" title="ドラッグして曲順移動">⋮⋮</span>
           ${thumbHtml}
           <span class="mode-tag ${modeBadgeClass}" onclick="toggleTrackMode(${index}, event)" title="クリックで切替">${modeBadgeText}</span>
-          <span class="track-title-text">${track.name}</span>
+          <span class="track-title-text">${escapeHtml(track.name)}</span>
         </div>
         <div class="playlist-actions">
           <button class="btn-icon" onclick="removeTrack(${index}, event)" title="削除">🗑</button>
@@ -2323,7 +2346,7 @@
 
     // プレイリストを置き換え
     playlist = newPlaylist;
-    playlist.forEach(t => analyzeAudioInBackground(t));
+    playlist.forEach(t => enqueueAnalysis(t));
 
     // 現在再生中トラック・位置の復元
     let restoreIndex = 0;
