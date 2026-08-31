@@ -1145,18 +1145,26 @@
     const items = e.dataTransfer.items;
     if (items && items.length && items[0].getAsFileSystemHandle) {
       // Chrome/Edge: ハンドルも取れるので保存対象にする
-      const files = [];
-      const handles = [];
+      // 注意: items(DataTransferItemList)はイベントハンドラの同期実行中しか有効でないため、
+      // ループの中でawaitしてしまうと2件目以降が失われる。
+      // そのため getAsFileSystemHandle() の「呼び出し」だけを先に全件同期的に行い、
+      // 得られたPromiseの解決はあとでまとめて待つ。
+      const handlePromises = [];
       for (const item of items) {
         if (item.kind !== 'file') continue;
+        handlePromises.push(item.getAsFileSystemHandle());
+      }
+      const resolvedHandles = await Promise.all(handlePromises);
+
+      const files = [];
+      const handles = [];
+      for (const handle of resolvedHandles) {
+        if (!handle || handle.kind !== 'file') continue;
         try {
-          const handle = await item.getAsFileSystemHandle();
-          if (handle && handle.kind === 'file') {
-            const file = await handle.getFile();
-            if (file.type.startsWith('audio/')) {
-              files.push(file);
-              handles.push(handle);
-            }
+          const file = await handle.getFile();
+          if (file.type.startsWith('audio/')) {
+            files.push(file);
+            handles.push(handle);
           }
         } catch (err) {
           // 取得できなければハンドル無しとして扱う
@@ -1396,6 +1404,11 @@
         updateCurrentTrackUI();
         drawWaveform(track.audioBuffer);
         applyAudioSettings();
+      } else {
+        // 再生中でない曲の波形データ(audioBuffer)はメモリ上に保持し続ける必要がないため解放する。
+        // 保持したままだと、曲数が多いとき合計メモリ使用量が膨れ上がり、
+        // 後続の曲のdecodeAudioDataが失敗して「サビ/1番が0:00のまま」になる原因になっていた。
+        track.audioBuffer = null;
       }
       updatePlaylistUI();
     } catch (e) {
@@ -1522,6 +1535,19 @@
       drawWaveform(track.audioBuffer);
     } else {
       clearWaveform();
+      // 波形データは省メモリのため解放済みのことがあるので、表示のためだけに再デコードする
+      if (track.analyzed && audioCtx) {
+        track.file.arrayBuffer()
+          .then(buf => audioCtx.decodeAudioData(buf))
+          .then(decoded => {
+            // デコード完了時点でまだ同じ曲が表示中の場合のみ反映する
+            if (playlist[currentIndex] && playlist[currentIndex].id === track.id) {
+              track.audioBuffer = decoded;
+              drawWaveform(decoded);
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     applyAudioSettings();
