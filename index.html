@@ -1386,7 +1386,9 @@
 
       // 保存済みデータがない場合のみAI解析で初期値をセット
       const savedData = loadTrackData(track.id);
-      if (!savedData) {
+      if (!savedData || !savedData.success) {
+        // savedDataが無い場合はもちろん、
+        // 過去のバージョンで解析が失敗したまま保存されてしまった記録(successフラグが無い)の場合も再解析する
         const energyMap = computeEnergyMap(decodedBuffer);
         const sabi = detectSabiRange(energyMap, decodedBuffer.duration);
         const verse = detectVerseRange(energyMap, decodedBuffer.duration, sabi);
@@ -2110,7 +2112,8 @@
       sabiStart: track.sabiStart,
       sabiEnd: track.sabiEnd,
       verseStart: track.verseStart,
-      verseEnd: track.verseEnd
+      verseEnd: track.verseEnd,
+      success: true   // このデータは解析が最後まで正常完了して保存されたことを示す
     };
     localStorage.setItem(`track_cfg_${track.id}`, JSON.stringify(data));
   }
